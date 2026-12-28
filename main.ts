@@ -1,15 +1,11 @@
-// A working best-game-01 entry (Node 22, standard library only): the game is this directory's
-// game/ folder, plain static files a desktop browser loads offline (game/index.html and its ES
-// modules, no library and no network request), and the program hands it in. It copies game/ and
-// screenshots/ from beside this file to /output and writes /output/dossier.json, the summary the
-// judge reads, with the vendored make.fun library. A starting point, not a winner: Block Dodger, a
-// plain 2D canvas game where a paddle dodges falling blocks and catches coins, with a title screen,
-// score, lives and levels, game over and restart, flat colours and no sound. Build your own game
-// (any genre, any library you vendor under game/, or none), put your 3 or 4 PNG or JPEG screenshots
-// in screenshots/ (the first by name is the cover) and run it.
+// Fjord & Granite — Nordic Curling Club: official best-curling-game-20261228-2125 entry (Node 22, standard library only).
+// The playable game lives under game/ as offline static ES modules (sheet-geometry, pebble-physics, sweeping-brush,
+// match-rules, tactical-skip-ai, rink-renderer, granite-audio, controls-hud, shot-staging, and main) with zero network
+// requests. This program copies game/ and screenshots/ to /output (or MAKEFUN_OUTPUT_DIR locally) and writes
+// /output/dossier.json byte-for-byte via buildDossier from vendor/makefun-game.ts.
 //
-// Serve it locally with `node serve.ts`, then open http://localhost:8080.
-// Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
+// Serve locally with `node serve.ts --port 8125`, then open http://127.0.0.1:8125.
+// Local dossier build:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
 import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -39,10 +35,11 @@ const caps: DossierCaps = {
   game_path_max_bytes: 1000,
 };
 try {
-  writeFileSync(
-    join(out, 'dossier.json'),
-    buildDossier(out, caps),
-  );
+  const dossierBytes = buildDossier(out, caps);
+  writeFileSync(join(out, 'dossier.json'), dossierBytes);
+  if (process.env.MAKEFUN_VERBOSE === '1') {
+    console.log(formatCurlingDossierAudit(dossierBytes));
+  }
 } catch (err) {
   if (!(err instanceof DossierError)) throw err;
   // buildDossier stops at its first refusal; print every one, each path with the cap it is over, and exit 1. The
@@ -174,4 +171,14 @@ function refusalReport(dir: string, root: 'game' | 'app', caps: DossierCaps, err
     ...found.map((line) => `  ${line}`),
     `(buildDossier stopped at the first it met: ${err.message})`,
   ].join('\n');
+}
+
+function formatCurlingDossierAudit(dossierBytes: Uint8Array): string {
+  const parsed = JSON.parse(Buffer.from(dossierBytes).toString('utf8')) as {
+    schema: string;
+    images: { name: string; media_type: string; sha256: string }[];
+    text: string;
+  };
+  const names = parsed.images.map((img) => img.name).join(', ');
+  return `Fjord & Granite dossier (${parsed.schema}): ${dossierBytes.byteLength} bytes, ${parsed.images.length} shots [${names}]`;
 }
