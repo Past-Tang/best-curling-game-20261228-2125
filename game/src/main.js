@@ -1,10 +1,19 @@
-// Main curling simulation loop, camera tracking, turn orchestration, and deterministic ?shot=... entrypoint.
+// Main curling simulation loop: 8-End Championship Tour, 6 Rinks, 8 AI Skips, 18 Shot Drills, and Club Stat Sheet.
 
 import {
   SHEET_BOUNDS,
+  TEE_CENTER,
   VIEWPORT_LAYOUT,
   clampCameraLeftX,
+  distanceToTee,
 } from './sheet-geometry.js';
+import {
+  beginPersistentGlazedRibbon,
+  computeSheetGlazeCoveragePct,
+  createPersistentGlazeGrid,
+  finalizeEndShotGlazeDecay,
+  resetGlazeGridForNewSheet,
+} from './glazed-ice-lanes.js';
 import { stepCurlingSheetPhysics } from './pebble-physics.js';
 import { createSweeperPairState } from './sweeping-brush.js';
 import {
@@ -16,11 +25,48 @@ import {
   snapshotPreDeliveryStones,
 } from './match-rules.js';
 import {
+  CHAMPIONSHIP_RINKS,
+  CLUB_AI_SKIPS,
+  getRinkByIndex,
+  getSkipByIndex,
+} from './rinks-and-skips.js';
+import {
+  getCalledShotById,
   selectSkipTacticalShot,
   solveHackDeliveryForTarget,
   weight01ToSpeed,
 } from './tactical-skip-ai.js';
-import { renderCompleteCurlingFrame } from './rink-renderer.js';
+import {
+  TACTICAL_SHOT_DRILLS,
+  createDrillProgressState,
+  evaluateTacticalDrillAttempt,
+  loadTacticalDrillIntoState,
+} from './tactical-drills.js';
+import {
+  createClubStatSheet,
+  recordCompletedEndStats,
+  recordDeliveredShotTelemetry,
+  scoreSingleCurlingShotWcf,
+} from './club-stat-sheet.js';
+import {
+  renderChampionshipRinkBoards,
+  renderFrostedBrushTrailAndSweepers,
+  renderPebbledIceAndGlazedLanes,
+  renderSkipBroomAndDualCurlCorridors,
+} from './rink-ice-renderer.js';
+import {
+  renderAilsaGraniteStone,
+  renderBrassEndMeasureCalipers,
+  renderDrillMedalTargetRings,
+  renderGraniteImpactShockwaves,
+} from './granite-stone-renderer.js';
+import {
+  renderClubStatSheetDrawer,
+  renderClubhouseScoreboardHeader,
+  renderHelpRulesOverlay,
+  renderStopwatchAndControlsDeck,
+  renderTourAndDrillsDrawer,
+} from './clubhouse-hud-renderer.js';
 import {
   createGraniteSoundscape,
   modulateStoneIceRoar,
@@ -28,6 +74,7 @@ import {
   toggleGraniteMute,
   triggerBroomScrubSwish,
   triggerGraniteCollisionClack,
+  triggerSkipBroomTap,
   unlockGraniteAudio,
 } from './granite-audio.js';
 import {
@@ -44,7 +91,15 @@ const announcer = document.getElementById('live-match-announcer');
 const ctx = canvas.getContext('2d');
 
 const state = {
+  gameMode: 'TOUR', // 'TOUR' | 'DRILLS'
+  activeDrawer: null, // null | 'DRILLS' | 'STATS'
+  hackSplitView: false,
+  activeRinkIndex: 0,
+  activeSkipIndex: 0,
   match: createCurlingMatch({ totalEnds: 8, stonesPerTeam: 8, hammerTeam: 'SKERRY', vsAi: true }),
+  glazeGrid: createPersistentGlazeGrid(),
+  drillProgress: createDrillProgressState(),
+  statSheet: createClubStatSheet(),
   stones: [],
   nextStoneId: 1,
   sweeper: createSweeperPairState(),
@@ -53,9 +108,11 @@ const state = {
   controls: createAimAndControlsState(),
   audio: createGraniteSoundscape(),
   plannedDelivery: null,
-  currentCallLabel: 'DRAW TO FOUR-FOOT',
+  alternateTurnDelivery: null,
+  currentCallLabel: 'DRAW TO BUTTON',
   preShotSnapshot: [],
-  phase: 'AIM', // 'AIM' | 'AI_THINKING' | 'SLIDING' | 'END_SUMMARY' | 'MATCH_OVER'
+  oppHouseCountBeforeShot: 0,
+  phase: 'AIM',
   isHumanTurn: true,
   aiThinkTimer: 0,
   aiPlannedShot: null,
@@ -68,13 +125,20 @@ const state = {
   renderTransform: { scale: 1, offsetX: 0, offsetY: 0, dpr: 1 },
 };
 
+function getCurrentIceEnv() {
+  return {
+    glazeGrid: state.glazeGrid,
+    rink: getRinkByIndex(state.activeRinkIndex),
+  };
+}
+
 function announce(message) {
   if (announcer && announcer.textContent !== message) {
     announcer.textContent = message;
   }
 }
 
-function showBanner(text, duration = 3.2) {
+function showBanner(text, duration = 3.4) {
   state.bannerText = text;
   state.bannerTimer = duration;
   announce(text);
@@ -98,14 +162,25 @@ function resizeCanvas() {
 
 function recomputePlannedDelivery() {
   const c = state.controls;
+  const iceEnv = getCurrentIceEnv();
   state.plannedDelivery = solveHackDeliveryForTarget(
     c.targetX,
     c.targetY,
     c.turnDir,
     c.throughSpeed,
-    0
+    0,
+    iceEnv
   );
-  state.currentCallLabel = `${c.turnDir > 0 ? 'IN-TURN' : 'OUT-TURN'} ${state.plannedDelivery.zone.label}`;
+  state.alternateTurnDelivery = solveHackDeliveryForTarget(
+    c.targetX,
+    c.targetY,
+    -c.turnDir,
+    c.throughSpeed,
+    0,
+    iceEnv
+  );
+  const preset = getCalledShotById(c.calledShotId);
+  state.currentCallLabel = preset ? preset.label : state.plannedDelivery.zone.label;
   c.dirty = false;
 }
 
@@ -117,8 +192,16 @@ function prepareNextThrow() {
   state.sweeper = createSweeperPairState();
   state.controls.charging = false;
 
+  if (state.gameMode === 'DRILLS') {
+    state.isHumanTurn = true;
+    state.phase = 'AIM';
+    recomputePlannedDelivery();
+    return;
+  }
+
   if (state.match.stonesDeliveredInEnd >= state.match.totalStonesPerEnd) {
     const summary = scoreCompletedEnd(state.match, state.stones);
+    recordCompletedEndStats(state.statSheet, summary);
     playEndScoringChime(state.audio, summary.points);
     state.phase = state.match.matchComplete ? 'MATCH_OVER' : 'END_SUMMARY';
     state.cameraLeftX = VIEWPORT_LAYOUT.houseCameraLeftX;
@@ -140,17 +223,28 @@ function prepareNextThrow() {
     announce(`${throwingTeam} turn to deliver stone ${state.match.stonesDeliveredInEnd + 1}.`);
   } else {
     state.phase = 'AI_THINKING';
-    state.aiPlannedShot = selectSkipTacticalShot(state.match, state.stones, throwingTeam);
+    const skipProfile = getSkipByIndex(state.activeSkipIndex);
+    state.aiPlannedShot = selectSkipTacticalShot(
+      state.match,
+      state.stones,
+      throwingTeam,
+      getCurrentIceEnv(),
+      skipProfile
+    );
     state.currentCallLabel = state.aiPlannedShot.callLabel;
-    state.aiThinkTimer = 0.75;
-    announce(`Skerry Skip calls ${state.currentCallLabel}.`);
+    state.aiThinkTimer = 0.72;
+    announce(`Skip ${skipProfile.name} calls ${state.currentCallLabel}.`);
   }
 }
 
 function launchStoneWithDelivery(delivery, teamId) {
+  state.activeDrawer = null;
   state.preShotSnapshot = snapshotPreDeliveryStones(state.stones);
+  const beforeEval = evaluateHouseCountingStones(state.stones);
+  state.oppHouseCountBeforeShot = beforeEval.rankedHouseStones.filter((r) => r.team !== teamId).length;
   state.brushTrail = [];
   state.sweeper = createSweeperPairState();
+  beginPersistentGlazedRibbon(state.glazeGrid, teamId, delivery.turnDir);
 
   const stone = {
     id: state.nextStoneId++,
@@ -176,7 +270,10 @@ function launchStoneWithDelivery(delivery, teamId) {
 
 function settleCompletedSlide() {
   modulateStoneIceRoar(state.audio, 0, 0);
+  finalizeEndShotGlazeDecay(state.glazeGrid);
+
   const deliveredStone = state.stones.find((s) => s.isDeliveredShooter) || null;
+  const shooterTeam = deliveredStone ? deliveredStone.team : getCurrentThrowingTeam(state.match);
   const ruleCheck = enforceFiveRockFreeGuardRule(
     state.match,
     state.stones,
@@ -184,8 +281,61 @@ function settleCompletedSlide() {
     deliveredStone
   );
   if (ruleCheck.bannerText) {
-    showBanner(ruleCheck.bannerText, 3.4);
+    showBanner(ruleCheck.bannerText, 3.5);
   }
+
+  const houseAfter = evaluateHouseCountingStones(state.stones);
+  const wasTakeout = (state.plannedDelivery ? state.plannedDelivery.throughSpeed : 0) > 1.0;
+  const wcfPts = scoreSingleCurlingShotWcf(
+    shooterTeam,
+    wasTakeout,
+    deliveredStone,
+    state.oppHouseCountBeforeShot,
+    houseAfter,
+    ruleCheck.violated || ruleCheck.hogged
+  );
+  const distCm =
+    deliveredStone && deliveredStone.inPlay
+      ? Math.min(999, Math.round(distanceToTee(deliveredStone) * 100))
+      : 999;
+
+  recordDeliveredShotTelemetry(state.statSheet, {
+    end: state.match.currentEnd,
+    stoneNumber: state.match.stonesDeliveredInEnd + 1,
+    team: shooterTeam,
+    callLabel: state.currentCallLabel,
+    isTakeout: wasTakeout,
+    wcfPoints: wcfPts,
+    distToPinCm: distCm,
+    relPinX: deliveredStone && deliveredStone.inPlay ? deliveredStone.x - TEE_CENTER.x : 2.0,
+    relPinY: deliveredStone && deliveredStone.inPlay ? deliveredStone.y - TEE_CENTER.y : 2.0,
+    sweepCarryMeters: Number(state.sweeper.totalCarryGainMeters.toFixed(1)),
+    splitTimeSec:
+      state.sweeper.hogToHogSplitSec ??
+      (state.plannedDelivery ? state.plannedDelivery.hogToHogSplitSec : 14.2),
+  });
+
+  if (state.gameMode === 'DRILLS') {
+    const drill = TACTICAL_SHOT_DRILLS[state.drillProgress.activeDrillIndex];
+    const verdict = evaluateTacticalDrillAttempt(drill, state.stones, houseAfter);
+    const prevBest = state.drillProgress.starsByDrillId[drill.id] || 0;
+    if (verdict.stars > prevBest) {
+      state.drillProgress.starsByDrillId[drill.id] = verdict.stars;
+    }
+    showBanner(verdict.summaryText, 5.0);
+    playEndScoringChime(state.audio, verdict.stars);
+    state.cameraLeftX = VIEWPORT_LAYOUT.houseCameraLeftX;
+    // Automatically advance to next drill on 2+ stars after inspecting, or press R to retry!
+    if (verdict.passed) {
+      const nextIdx = (state.drillProgress.activeDrillIndex + 1) % TACTICAL_SHOT_DRILLS.length;
+      loadTacticalDrillIntoState(state, nextIdx);
+    } else {
+      loadTacticalDrillIntoState(state, state.drillProgress.activeDrillIndex);
+    }
+    recomputePlannedDelivery();
+    return;
+  }
+
   state.match.stonesDeliveredInEnd += 1;
   prepareNextThrow();
 }
@@ -213,7 +363,6 @@ function updateAimKeyboardInput(dt) {
 
 function stepSlidingSimulation(wallDt, fastForward = false) {
   const shooter = state.stones.find((s) => s.inPlay && s.isDeliveredShooter) || null;
-  // Smooth simulation time scale: brisk down mid-sheet, suspenseful inside the house!
   const inHouseZone = shooter && shooter.x >= 26.2;
   const timeScale = fastForward ? 18.0 : inHouseZone ? 2.55 : 4.25;
   const simDtTotal = wallDt * timeScale;
@@ -227,6 +376,7 @@ function stepSlidingSimulation(wallDt, fastForward = false) {
     sweepInput = state.aiPlannedShot.aiSweepPlan ?? 0.24;
   }
 
+  const iceEnv = getCurrentIceEnv();
   let anyMoving = false;
   for (let i = 0; i < subSteps; i++) {
     state.simTime += subDt;
@@ -249,12 +399,12 @@ function stepSlidingSimulation(wallDt, fastForward = false) {
             showVectors: hit.impactSpeed > 1.35,
           });
         },
-      }
+      },
+      iceEnv
     );
     if (moving) anyMoving = true;
   }
 
-  // Update camera to glide smoothly behind the sliding stone until locking onto the Far House view
   if (shooter && shooter.inPlay) {
     const desiredLeft = clampCameraLeftX(shooter.x - 2.65);
     const lerp = 1 - Math.exp(-wallDt * 6.5);
@@ -283,11 +433,16 @@ const gameApi = {
   getPhase: () => state.phase,
   getCameraLeftX: () => state.cameraLeftX,
   getRenderTransform: () => state.renderTransform,
+  getActiveDrawer: () => state.activeDrawer,
+  isHackSplitView: () => state.hackSplitView,
   isHumanControlledTurn: () => state.isHumanTurn,
   isHelpOpen: () => state.helpOpen,
   onUserGesture: () => {
     state.stagedFreeze = false;
     unlockGraniteAudio(state.audio);
+  },
+  onSkipBroomTap: () => {
+    triggerSkipBroomTap(state.audio);
   },
   toggleHelpModal: (force) => {
     state.helpOpen = typeof force === 'boolean' ? force : !state.helpOpen;
@@ -296,7 +451,44 @@ const gameApi = {
     const muted = toggleGraniteMute(state.audio);
     announce(muted ? 'Audio muted.' : 'Granite audio enabled.');
   },
+  toggleHackSplitView: () => {
+    state.hackSplitView = !state.hackSplitView;
+  },
+  toggleDrawer: (drawerName) => {
+    if (!drawerName || state.activeDrawer === drawerName) {
+      state.activeDrawer = null;
+      return;
+    }
+    state.activeDrawer = drawerName;
+  },
+  switchToTourMode: () => {
+    state.activeDrawer = null;
+    if (state.gameMode !== 'TOUR') {
+      state.gameMode = 'TOUR';
+      gameApi.resetOrRetryCurrent();
+    }
+  },
+  cycleRink: (step = 1) => {
+    state.activeRinkIndex = (state.activeRinkIndex + step) % CHAMPIONSHIP_RINKS.length;
+    const rink = getRinkByIndex(state.activeRinkIndex);
+    state.controls.dirty = true;
+    showBanner(`RINK SELECTED: ${rink.name.toUpperCase()} (${rink.pebbleLabel})`, 2.6);
+  },
+  cycleSkip: (step = 1) => {
+    state.activeSkipIndex = (state.activeSkipIndex + step) % CLUB_AI_SKIPS.length;
+    const sk = getSkipByIndex(state.activeSkipIndex);
+    showBanner(`OPPONENT SKIP: ${sk.name.toUpperCase()} — ${sk.title.toUpperCase()}`, 2.6);
+  },
+  selectTacticalDrill: (drillIndex) => {
+    state.gameMode = 'DRILLS';
+    const drill = loadTacticalDrillIntoState(state, drillIndex);
+    recomputePlannedDelivery();
+    triggerSkipBroomTap(state.audio);
+    showBanner(`DRILL ${drill.id}/18: ${drill.title.toUpperCase()}`, 2.8);
+  },
   toggleMatchEndsFormat: () => {
+    state.gameMode = 'TOUR';
+    state.activeDrawer = null;
     const nextEnds = state.match.totalEnds === 8 ? 4 : 8;
     const nextStones = nextEnds === 4 ? 4 : 8;
     state.match = createCurlingMatch({
@@ -305,9 +497,10 @@ const gameApi = {
       hammerTeam: 'SKERRY',
       vsAi: state.match.vsAi,
     });
+    resetGlazeGridForNewSheet(state.glazeGrid);
     state.stones = [];
     state.brushTrail = [];
-    showBanner(`NEW ${nextEnds}-END MATCH (${nextStones} STONES PER TEAM)`, 2.5);
+    showBanner(`NEW ${nextEnds}-END TOUR MATCH (${nextStones} STONES PER TEAM)`, 2.5);
     prepareNextThrow();
   },
   toggleOpponentMode: () => {
@@ -322,30 +515,36 @@ const gameApi = {
       recomputePlannedDelivery();
     }
   },
-  resetMatch: () => {
+  resetOrRetryCurrent: () => {
+    if (state.gameMode === 'DRILLS') {
+      loadTacticalDrillIntoState(state, state.drillProgress.activeDrillIndex);
+      recomputePlannedDelivery();
+      showBanner('DRILL RESET — READY IN THE HACK', 2.0);
+      return;
+    }
     state.match = createCurlingMatch({
       totalEnds: state.match.totalEnds,
       stonesPerTeam: state.match.stonesPerTeam,
       hammerTeam: 'SKERRY',
       vsAi: state.match.vsAi,
     });
+    resetGlazeGridForNewSheet(state.glazeGrid);
+    state.statSheet = createClubStatSheet();
     state.stones = [];
     state.brushTrail = [];
     state.collisionEffects = [];
-    showBanner('FRESH ICE PEBBLED — END 1 READY', 2.2);
+    showBanner('FRESH PEBBLED SHEET — END 1 READY', 2.2);
     prepareNextThrow();
   },
   beginWeightCharge: () => {
     if (!state.plannedDelivery) recomputePlannedDelivery();
     state.controls.charging = true;
-    // Start slightly below target notch so holding smoothly sweeps across the golden sweet spot!
     state.controls.chargeWeight01 = Math.max(0.05, state.plannedDelivery.weight01 - 0.24);
     state.controls.chargeDirection = 1;
   },
   releaseWeightChargeAndDeliver: () => {
     if (!state.plannedDelivery) recomputePlannedDelivery();
     const chosenW01 = state.controls.chargeWeight01;
-    // Magnetic forgiveness within +/- 3.5% of the golden target notch
     const snappedW01 =
       Math.abs(chosenW01 - state.plannedDelivery.weight01) < 0.035
         ? state.plannedDelivery.weight01
@@ -380,10 +579,13 @@ const gameApi = {
     }
   },
   advanceFromSummary: () => {
+    state.activeDrawer = null;
     if (state.phase === 'MATCH_OVER') {
-      gameApi.resetMatch();
+      gameApi.resetOrRetryCurrent();
       return;
     }
+    // New end starts on freshly scraped/pebbled sheet (or carries light frost reset)
+    resetGlazeGridForNewSheet(state.glazeGrid);
     state.match.currentEnd += 1;
     state.match.stonesDeliveredInEnd = 0;
     state.stones = [];
@@ -396,6 +598,7 @@ const gameApi = {
 function updateSimulation(dt) {
   if (state.helpOpen || state.stagedFreeze) return;
 
+  state.simTime += dt;
   if (state.bannerTimer > 0) {
     state.bannerTimer = Math.max(0, state.bannerTimer - dt);
   }
@@ -418,20 +621,55 @@ function updateSimulation(dt) {
   }
 }
 
-function renderFrame() {
+function renderCompleteFrame() {
   const { scale, offsetX, offsetY, dpr } = state.renderTransform;
+  const rink = getRinkByIndex(state.activeRinkIndex);
+  const skipProfile = getSkipByIndex(state.activeSkipIndex);
+  const iceEnv = { glazeGrid: state.glazeGrid, rink };
+
   ctx.save();
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.fillStyle = '#170f0a';
+  ctx.fillStyle = rink.palette.backdropBot;
   ctx.fillRect(0, 0, canvas.width / dpr, canvas.height / dpr);
 
   ctx.translate(offsetX, offsetY);
   ctx.scale(scale, scale);
-  renderCompleteCurlingFrame(ctx, state);
+
+  renderChampionshipRinkBoards(ctx, state, rink);
+  renderPebbledIceAndGlazedLanes(ctx, state, rink);
+  renderDrillMedalTargetRings(ctx, state);
+  renderSkipBroomAndDualCurlCorridors(ctx, state, iceEnv);
+  renderFrostedBrushTrailAndSweepers(ctx, state);
+
+  const houseEval = evaluateHouseCountingStones(state.stones);
+  const shotStoneId = houseEval.countingStoneIds.length > 0 ? houseEval.countingStoneIds[0] : null;
+  const countingSet = new Set(houseEval.countingStoneIds);
+  const hideLeftStones = state.hackSplitView && state.phase === 'AIM' && state.activeDrawer === null;
+
+  for (const stone of state.stones) {
+    renderAilsaGraniteStone(
+      ctx,
+      stone,
+      {
+        isShotStone: stone.id === shotStoneId,
+        isCounting: countingSet.has(stone.id),
+        hideUnderLeftInset: hideLeftStones,
+      },
+      state.cameraLeftX
+    );
+  }
+
+  renderGraniteImpactShockwaves(ctx, state.collisionEffects, state.stones, state.cameraLeftX);
+  renderBrassEndMeasureCalipers(ctx, state);
+  renderTourAndDrillsDrawer(ctx, state);
+  renderClubStatSheetDrawer(ctx, state);
+  renderClubhouseScoreboardHeader(ctx, state, rink, skipProfile);
+  renderStopwatchAndControlsDeck(ctx, state, rink);
+  renderHelpRulesOverlay(ctx, state);
+
   ctx.restore();
 }
 
-// Bootstrap resize, controls, optional ?shot=... deterministic staging, and 60fps loop
 window.addEventListener('resize', resizeCanvas);
 resizeCanvas();
 attachMouseAndKeyboardControls(canvas, gameApi);
@@ -439,19 +677,23 @@ attachMouseAndKeyboardControls(canvas, gameApi);
 const params = new URLSearchParams(window.location.search);
 const requestedShot = params.get('shot');
 if (requestedShot && applyDeterministicScreenshotStage(state, requestedShot)) {
-  // Keep deterministic staged frame steady until the user moves/clicks/presses any key!
   state.stagedFreeze = true;
 } else {
   prepareNextThrow();
 }
 
-// Expose read-only inspection hook for automated playtesting without altering gameplay
 window.__curlingState = () => ({
+  mode: state.gameMode,
+  drawer: state.activeDrawer,
+  rink: getRinkByIndex(state.activeRinkIndex).id,
+  skip: getSkipByIndex(state.activeSkipIndex).id,
   phase: state.phase,
   end: state.match.currentEnd,
   hammer: state.match.hammerTeam,
   totals: state.match.totals,
   stonesInPlay: state.stones.filter((s) => s.inPlay).length,
+  glazePct: computeSheetGlazeCoveragePct(state.glazeGrid),
+  shotsLogged: state.statSheet.shots.length,
   houseEval: evaluateHouseCountingStones(state.stones),
 });
 
@@ -461,7 +703,7 @@ function frameLoop(now) {
   lastTimestamp = now;
   const dt = Math.max(0.001, Math.min(0.05, rawDt));
   updateSimulation(dt);
-  renderFrame();
+  renderCompleteFrame();
   requestAnimationFrame(frameLoop);
 }
 requestAnimationFrame(frameLoop);

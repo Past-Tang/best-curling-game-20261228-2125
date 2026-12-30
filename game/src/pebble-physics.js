@@ -1,11 +1,17 @@
-// Speed-dependent pebbled-ice friction, asymmetric curl torque, and Ailsa granite rigid-body collisions.
+// Speed-dependent pebbled-ice friction, persistent glazed-lane modulation, curl torque, and granite rigid-body collisions.
 
 import {
   FAR_HOG_LINE_X,
+  NEAR_HOG_LINE_X,
   SHEET_BOUNDS,
   STONE_RADIUS,
   isStoneOutOfBounds,
 } from './sheet-geometry.js';
+import {
+  imprintSweptThermalGlaze,
+  recordPersistentGlazedRibbon,
+  sampleGlazeFrictionAndCurl,
+} from './glazed-ice-lanes.js';
 import {
   computeSweepCurlStraightening,
   computeSweepDragReduction,
@@ -16,40 +22,54 @@ import {
 export const PEBBLE_ICE_CONSTANTS = {
   baseFrictionDecel: 0.082,
   lowSpeedPebbleGrip: 0.21,
-  curlLateralCoeff: 0.0112,
+  curlLateralCoeff: 0.0114,
   spinDecayRate: 0.008,
   graniteRestitution: 0.93,
   tangentialFriction: 0.14,
   stopSpeedEpsilon: 0.011,
 };
 
-export function computePebbleFrictionDecel(speed, sweepThermalFilm = 0) {
+export function computePebbleFrictionDecel(
+  speed,
+  sweepThermalFilm = 0,
+  glazeDragMultiplier = 1.0,
+  rinkSpeedFactor = 1.0
+) {
   const rawDecel =
-    PEBBLE_ICE_CONSTANTS.baseFrictionDecel *
+    (PEBBLE_ICE_CONSTANTS.baseFrictionDecel / Math.max(0.85, rinkSpeedFactor)) *
     (1 + PEBBLE_ICE_CONSTANTS.lowSpeedPebbleGrip / (0.35 + speed));
   const dragReduction = computeSweepDragReduction(sweepThermalFilm);
-  return rawDecel * (1 - dragReduction);
+  return rawDecel * (1 - dragReduction) * glazeDragMultiplier;
 }
 
-export function computeCurlLateralAcceleration(speed, angularSpin, sweepThermalFilm = 0) {
+export function computeCurlLateralAcceleration(
+  speed,
+  angularSpin,
+  sweepThermalFilm = 0,
+  glazeCurlMultiplier = 1.0,
+  rinkCurlBiteFactor = 1.0
+) {
   if (speed < PEBBLE_ICE_CONSTANTS.stopSpeedEpsilon || Math.abs(angularSpin) < 0.02) {
     return 0;
   }
   const spinSign = Math.sign(angularSpin);
   const spinStrength = Math.min(1.15, Math.abs(angularSpin) / 1.35);
   const rawCurl =
-    (PEBBLE_ICE_CONSTANTS.curlLateralCoeff * spinSign * spinStrength) /
+    (PEBBLE_ICE_CONSTANTS.curlLateralCoeff *
+      rinkCurlBiteFactor *
+      spinSign *
+      spinStrength) /
     (0.45 + 0.65 * speed);
   const curlStraightening = computeSweepCurlStraightening(sweepThermalFilm);
-  return rawCurl * (1 - curlStraightening);
+  return rawCurl * (1 - curlStraightening) * glazeCurlMultiplier;
 }
 
-export function applySweepingThermalFilm(stone, sweeperState) {
-  if (!stone || !stone.isDeliveredShooter) return 0;
-  return sweeperState ? sweeperState.thermalFilm : 0;
+export function checkDeliveryHogLineViolation(stone) {
+  // Official curling rule: stone must be released cleanly before crossing the Near Hog Line.
+  return Boolean(stone && stone.releaseFaultAtNearHog && stone.x >= NEAR_HOG_LINE_X);
 }
 
-export function stepSingleStoneKinematics(stone, sweepFilm, dt) {
+export function stepSingleStoneKinematics(stone, sweepFilm, dt, iceEnv = null) {
   const speed = Math.hypot(stone.vx, stone.vy);
   if (speed <= PEBBLE_ICE_CONSTANTS.stopSpeedEpsilon) {
     stone.vx = 0;
@@ -58,15 +78,30 @@ export function stepSingleStoneKinematics(stone, sweepFilm, dt) {
     return false;
   }
 
+  const glazeSample = iceEnv && iceEnv.glazeGrid
+    ? sampleGlazeFrictionAndCurl(iceEnv.glazeGrid, stone.x, stone.y)
+    : { glazeLevel: 0, dragMultiplier: 1, curlMultiplier: 1 };
+  const rinkSpeed = iceEnv && iceEnv.rink ? iceEnv.rink.iceSpeedFactor : 1.0;
+  const rinkCurl = iceEnv && iceEnv.rink ? iceEnv.rink.curlBiteFactor : 1.0;
+
   const ux = stone.vx / speed;
   const uy = stone.vy / speed;
-  // Right-hand perpendicular in overhead screen coords (+x forward toward house, +y right of curler):
-  // Clockwise spin (omega > 0, IN-TURN) curls toward +y; Counter-clockwise (omega < 0, OUT-TURN) curls toward -y.
   const nx = -uy;
   const ny = ux;
 
-  const decel = computePebbleFrictionDecel(speed, sweepFilm);
-  const curlAccel = computeCurlLateralAcceleration(speed, stone.omega, sweepFilm);
+  const decel = computePebbleFrictionDecel(
+    speed,
+    sweepFilm,
+    glazeSample.dragMultiplier,
+    rinkSpeed
+  );
+  const curlAccel = computeCurlLateralAcceleration(
+    speed,
+    stone.omega,
+    sweepFilm,
+    glazeSample.curlMultiplier,
+    rinkCurl
+  );
 
   const nextSpeed = Math.max(0, speed - decel * dt);
   if (nextSpeed <= PEBBLE_ICE_CONSTANTS.stopSpeedEpsilon) {
@@ -80,7 +115,6 @@ export function stepSingleStoneKinematics(stone, sweepFilm, dt) {
 
   let nvx = ux * nextSpeed + nx * curlAccel * dt;
   let nvy = uy * nextSpeed + ny * curlAccel * dt;
-  // Preserve energy strictly: lateral curl bends velocity heading without adding kinetic speed.
   const bentMag = Math.hypot(nvx, nvy);
   if (bentMag > 1e-6) {
     nvx = (nvx / bentMag) * nextSpeed;
@@ -92,6 +126,11 @@ export function stepSingleStoneKinematics(stone, sweepFilm, dt) {
   stone.x += stone.vx * dt;
   stone.y += stone.vy * dt;
   stone.angle = (stone.angle || 0) + stone.omega * dt;
+  stone.localGlaze = glazeSample.glazeLevel;
+  stone.instantCurlDegPerM =
+    nextSpeed > 0.12
+      ? Number((Math.abs(curlAccel / (nextSpeed * nextSpeed)) * (180 / Math.PI)).toFixed(2))
+      : 0;
 
   const spinDrop = PEBBLE_ICE_CONSTANTS.spinDecayRate * dt;
   if (Math.abs(stone.omega) <= spinDrop) {
@@ -122,14 +161,12 @@ export function resolveGraniteStoneCollision(stoneA, stoneB) {
   stoneB.x += nx * (overlap * 0.502);
   stoneB.y += ny * (overlap * 0.502);
 
-  // Relative velocity of B wrt A
   const rvx = stoneB.vx - stoneA.vx;
   const rvy = stoneB.vy - stoneA.vy;
   const velAlongNormal = rvx * nx + rvy * ny;
   if (velAlongNormal > 0) return null;
 
   const e = PEBBLE_ICE_CONSTANTS.graniteRestitution;
-  // Equal-mass granite stones (19.1 kg each)
   const jNormal = -(1 + e) * velAlongNormal * 0.5;
 
   stoneA.vx -= jNormal * nx;
@@ -137,7 +174,6 @@ export function resolveGraniteStoneCollision(stoneA, stoneB) {
   stoneB.vx += jNormal * nx;
   stoneB.vy += jNormal * ny;
 
-  // Tangential granite running-band friction & gear-effect spin transfer
   const tx = -ny;
   const ty = nx;
   const surfaceSlip =
@@ -156,7 +192,6 @@ export function resolveGraniteStoneCollision(stoneA, stoneB) {
 
   stoneA.touchedAnotherStone = true;
   stoneB.touchedAnotherStone = true;
-  // Once the shooter strikes a stone, sweeping on the shooter stops (sweeping behind tee only by skip).
   if (stoneA.isDeliveredShooter || stoneB.isDeliveredShooter) {
     stoneA.postContact = true;
     stoneB.postContact = true;
@@ -168,8 +203,6 @@ export function resolveGraniteStoneCollision(stoneA, stoneB) {
     impactSpeed: Math.abs(velAlongNormal),
     stoneAId: stoneA.id,
     stoneBId: stoneB.id,
-    outVelA: { vx: stoneA.vx, vy: stoneA.vy },
-    outVelB: { vx: stoneB.vx, vy: stoneB.vy },
   };
 }
 
@@ -180,7 +213,8 @@ export function stepCurlingSheetPhysics(
   targetSweepIntensity,
   dt,
   simTime,
-  callbacks = {}
+  callbacks = {},
+  iceEnv = null
 ) {
   const shooter = stones.find((s) => s.inPlay && s.isDeliveredShooter) || null;
   const effectiveSweepInput = shooter && !shooter.postContact ? targetSweepIntensity : 0;
@@ -189,10 +223,28 @@ export function stepCurlingSheetPhysics(
   let anyMoving = false;
   for (const stone of stones) {
     if (!stone.inPlay) continue;
-    const film = !stone.postContact ? applySweepingThermalFilm(stone, sweeperState) : 0;
-    const moving = stepSingleStoneKinematics(stone, film, dt);
+    const film = stone.isDeliveredShooter && !stone.postContact ? sweeperState.thermalFilm : 0;
+    const moving = stepSingleStoneKinematics(stone, film, dt, iceEnv);
     if (moving) {
       anyMoving = true;
+      if (stone.isDeliveredShooter) {
+        sweeperState.currentCurlRateDegPerM = stone.instantCurlDegPerM || 0;
+        if (iceEnv && iceEnv.glazeGrid && !stone.postContact) {
+          const retention = iceEnv.rink ? iceEnv.rink.glazeRetention : 1.0;
+          imprintSweptThermalGlaze(iceEnv.glazeGrid, stone.x, stone.y, film, dt, retention);
+          if (film > 0.18 && stone.x >= 18.0) {
+            recordPersistentGlazedRibbon(iceEnv.glazeGrid, stone.x, stone.y, film);
+          }
+        }
+      }
+      if (checkDeliveryHogLineViolation(stone)) {
+        stone.inPlay = false;
+        stone.vx = 0;
+        stone.vy = 0;
+        stone.removedReason = 'HOG_RELEASE_FAULT';
+        if (callbacks.onStoneOut) callbacks.onStoneOut(stone, 'HOG_RELEASE_FAULT');
+        continue;
+      }
       const outReason = isStoneOutOfBounds(stone);
       if (outReason) {
         stone.inPlay = false;
@@ -206,10 +258,9 @@ export function stepCurlingSheetPhysics(
   }
 
   if (shooter && shooter.inPlay) {
-    recordBrushScrubTrail(brushTrail, shooter, sweeperState, simTime);
+    recordBrushScrubTrail(brushTrail, shooter, sweeperState, simTime, shooter.localGlaze || 0);
   }
 
-  // Pairwise granite collision checks
   for (let i = 0; i < stones.length; i++) {
     const a = stones[i];
     if (!a.inPlay) continue;
@@ -226,7 +277,7 @@ export function stepCurlingSheetPhysics(
   return anyMoving;
 }
 
-export function predictDeliveryTrajectory(deliveryParams, sweepLevel = 0) {
+export function predictDeliveryTrajectory(deliveryParams, sweepLevel = 0, iceEnv = null) {
   const probe = {
     x: deliveryParams.startX ?? SHEET_BOUNDS.releaseX,
     y: deliveryParams.startY ?? 0,
@@ -235,14 +286,24 @@ export function predictDeliveryTrajectory(deliveryParams, sweepLevel = 0) {
     omega: deliveryParams.omega,
     angle: 0,
   };
-  const points = [{ x: probe.x, y: probe.y }];
+  const points = [{ x: probe.x, y: probe.y, glaze: 0 }];
   const dt = 0.12;
   let elapsed = 0;
+  let glazeSum = 0;
+  let glazeSamples = 0;
+
   while (elapsed < 38) {
-    const moving = stepSingleStoneKinematics(probe, sweepLevel, dt);
+    const moving = stepSingleStoneKinematics(probe, sweepLevel, dt, iceEnv);
     elapsed += dt;
-    if (points.length === 0 || Math.hypot(probe.x - points[points.length - 1].x, probe.y - points[points.length - 1].y) >= 0.42) {
-      points.push({ x: probe.x, y: probe.y });
+    if (probe.x >= 24.0) {
+      glazeSum += probe.localGlaze || 0;
+      glazeSamples++;
+    }
+    if (
+      points.length === 0 ||
+      Math.hypot(probe.x - points[points.length - 1].x, probe.y - points[points.length - 1].y) >= 0.42
+    ) {
+      points.push({ x: probe.x, y: probe.y, glaze: probe.localGlaze || 0 });
     }
     if (!moving) break;
     if (
@@ -252,12 +313,13 @@ export function predictDeliveryTrajectory(deliveryParams, sweepLevel = 0) {
       break;
     }
   }
-  points.push({ x: probe.x, y: probe.y });
+  points.push({ x: probe.x, y: probe.y, glaze: probe.localGlaze || 0 });
   return {
     points,
     finalX: probe.x,
     finalY: probe.y,
     durationSec: elapsed,
+    meanCorridorGlaze: glazeSamples > 0 ? glazeSum / glazeSamples : 0,
   };
 }
 

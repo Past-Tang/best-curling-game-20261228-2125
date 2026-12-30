@@ -1,8 +1,8 @@
-// Fjord & Granite — Nordic Curling Club: official best-curling-game-20261228-2125 entry (Node 22, standard library only).
-// The playable game lives under game/ as offline static ES modules (sheet-geometry, pebble-physics, sweeping-brush,
-// match-rules, tactical-skip-ai, rink-renderer, granite-audio, controls-hud, shot-staging, and main) with zero network
-// requests. This program copies game/ and screenshots/ to /output (or MAKEFUN_OUTPUT_DIR locally) and writes
-// /output/dossier.json byte-for-byte via buildDossier from vendor/makefun-game.ts.
+// Fjord & Granite — Nordic Curling Club v2: official best-curling-game-20261228-2125 entry (Node 22, stdlib only).
+// Playable offline from game/index.html across 15 single-purpose ES modules featuring persistent thermal glazed sweep
+// lanes, 6 Nordic & Alpine championship rinks, 8 named AI Club Skips, 12 called shots, 18 tactical last-stone drills,
+// split-time stopwatch telemetry, and a live WCF 0-4 Club Stat Sheet. Copies game/ and screenshots/ to /output and
+// writes /output/dossier.json byte-for-byte via buildDossier from vendor/makefun-game.ts.
 //
 // Serve locally with `node serve.ts --port 8125`, then open http://127.0.0.1:8125.
 // Local dossier build:
@@ -180,5 +180,5 @@ function formatCurlingDossierAudit(dossierBytes: Uint8Array): string {
     text: string;
   };
   const names = parsed.images.map((img) => img.name).join(', ');
-  return `Fjord & Granite dossier (${parsed.schema}): ${dossierBytes.byteLength} bytes, ${parsed.images.length} shots [${names}]`;
+  return `Fjord & Granite v2 dossier (${parsed.schema}): ${dossierBytes.byteLength} bytes, ${parsed.images.length} shots [${names}]`;
 }

@@ -1,4 +1,4 @@
-// Offline procedural WebAudio synthesis for Ailsa granite clacks, ice pebble roar, and broom swishes.
+// Offline procedural WebAudio synthesis for Ailsa granite clacks, ice pebble roar, Skip broom taps, and swishes.
 
 export function createGraniteSoundscape() {
   return {
@@ -19,7 +19,6 @@ function ensureAudioContext(audio) {
     const ctx = new AudioCtx();
     audio.ctx = ctx;
 
-    // Continuous pink-brown noise buffer for granite sliding across pebbled ice
     const sampleRate = ctx.sampleRate;
     const length = sampleRate * 2;
     const noiseBuffer = ctx.createBuffer(1, length, sampleRate);
@@ -85,6 +84,27 @@ export function modulateStoneIceRoar(audio, stoneSpeed, sweepThermalFilm = 0) {
   audio.roarFilter.frequency.setTargetAtTime(targetFreq, now, 0.06);
 }
 
+export function triggerSkipBroomTap(audio) {
+  const ctx = ensureAudioContext(audio);
+  if (!ctx || audio.muted) return;
+  const now = ctx.currentTime;
+  [0, 0.09].forEach((offset, idx) => {
+    const t = now + offset;
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(idx === 0 ? 310 : 365, t);
+    osc.frequency.exponentialRampToValueAtTime(125, t + 0.045);
+
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.075, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
+    osc.connect(g);
+    g.connect(ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.055);
+  });
+}
+
 export function triggerBroomScrubSwish(audio, intensity = 0.8) {
   const ctx = ensureAudioContext(audio);
   if (!ctx || audio.muted) return;
@@ -124,7 +144,6 @@ export function triggerGraniteCollisionClack(audio, impactSpeed = 1.5) {
   const now = ctx.currentTime;
   const strength = Math.max(0.15, Math.min(1, impactSpeed / 2.8));
 
-  // Multi-modal resonant Ailsa granite clack
   const modalFreqs = [610, 1380, 2290, 3140];
   const modalDecays = [0.11, 0.075, 0.048, 0.028];
 

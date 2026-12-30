@@ -15,26 +15,26 @@ export const TEAMS = {
     id: 'FJORD',
     name: 'FJORD',
     clubTitle: 'FJORD GOLD',
-    handleColor: '#f59e0b',
-    handleHighlight: '#fde68a',
-    handleDark: '#b45309',
-    badgeBg: '#452708',
+    handleColor: '#facc15',
+    handleHighlight: '#fef9c3',
+    handleDark: '#ca8a04',
+    badgeBg: '#422c06',
   },
   SKERRY: {
     id: 'SKERRY',
     name: 'SKERRY',
-    clubTitle: 'SKERRY CRIMSON',
-    handleColor: '#e11d48',
-    handleHighlight: '#fda4af',
-    handleDark: '#881337',
-    badgeBg: '#430d1b',
+    clubTitle: 'SKERRY RED',
+    handleColor: '#ef4444',
+    handleHighlight: '#fecaca',
+    handleDark: '#991b1b',
+    badgeBg: '#450a11',
   },
 };
 
 export function createCurlingMatch(options = {}) {
   const totalEnds = options.totalEnds ?? 8;
   const stonesPerTeam = options.stonesPerTeam ?? 8;
-  const hammerTeam = options.hammerTeam ?? 'FJORD';
+  const hammerTeam = options.hammerTeam ?? 'SKERRY';
   return {
     totalEnds,
     stonesPerTeam,
@@ -54,7 +54,6 @@ export function createCurlingMatch(options = {}) {
       SKERRY: 0,
     },
     lastEndSummary: null,
-    ruleBanner: null,
   };
 }
 
@@ -77,17 +76,6 @@ export function getRemainingStonesForTeam(match, teamId) {
   return Math.max(0, match.stonesPerTeam - delivered);
 }
 
-export function getCurledRoleName(stoneIndexForTeam, stonesPerTeam) {
-  if (stonesPerTeam <= 4) {
-    const labels = ['LEAD', 'SECOND', 'VICE-SKIP', 'SKIP'];
-    return labels[Math.min(labels.length - 1, stoneIndexForTeam)];
-  }
-  const pairIndex = Math.floor(stoneIndexForTeam / 2);
-  const roles = ['LEAD', 'SECOND', 'VICE-SKIP', 'SKIP'];
-  const num = (stoneIndexForTeam % 2) + 1;
-  return `${roles[Math.min(3, pairIndex)]} #${num}`;
-}
-
 export function snapshotPreDeliveryStones(stones) {
   return stones.map((s) => ({
     id: s.id,
@@ -102,7 +90,14 @@ export function snapshotPreDeliveryStones(stones) {
 export function enforceFiveRockFreeGuardRule(match, stones, preShotSnapshot, deliveredStone) {
   if (!deliveredStone) return { violated: false, hogged: false };
 
-  // Check hog-line rule first: a stone coming to rest short of the far hog line without touching a stone is removed.
+  if (deliveredStone.removedReason === 'HOG_RELEASE_FAULT') {
+    return {
+      violated: true,
+      hogged: true,
+      bannerText: 'HOG-LINE SENSOR VIOLATION — RELEASED PAST DELIVERY HOG LINE',
+    };
+  }
+
   if (
     deliveredStone.inPlay &&
     deliveredStone.x + STONE_RADIUS < FAR_HOG_LINE_X &&
@@ -113,11 +108,10 @@ export function enforceFiveRockFreeGuardRule(match, stones, preShotSnapshot, del
     return {
       violated: false,
       hogged: true,
-      bannerText: 'HOGGED STONE — REMOVED SHORT OF FAR HOG LINE',
+      bannerText: 'HOGGED STONE — CAME TO REST SHORT OF FAR HOG LINE',
     };
   }
 
-  // Five-Rock Rule applies during the first 5 stones of each end (indices 0..4 before increment, or <= 5 after).
   if (match.stonesDeliveredInEnd >= 5) {
     return { violated: false, hogged: false };
   }
@@ -134,7 +128,7 @@ export function enforceFiveRockFreeGuardRule(match, stones, preShotSnapshot, del
     return {
       violated: true,
       hogged: false,
-      bannerText: '5-ROCK FREE GUARD VIOLATION — GUARD RESTORED',
+      bannerText: '5-ROCK FREE GUARD ZONE VIOLATION — GUARD RESTORED',
     };
   }
 
@@ -190,11 +184,9 @@ export function evaluateHouseCountingStones(stones) {
 }
 
 export function assignHammerForNextEnd(previousHammerTeam, scoringTeam, pointsScored) {
-  // Blank end (0 points): hammer stays with the team that held it (classic curling blank-end strategy).
   if (!scoringTeam || pointsScored <= 0) {
     return previousHammerTeam;
   }
-  // Scoring 1+ points transfers last-stone hammer advantage to the opponent.
   return getNonHammerTeam(scoringTeam);
 }
 
@@ -222,7 +214,6 @@ export function scoreCompletedEnd(match, stones) {
   let isOver = match.currentEnd >= match.totalEnds;
   let extraEndAdded = false;
   if (isOver && match.totals.FJORD === match.totals.SKERRY) {
-    // Tied after final end -> Extra End!
     isOver = false;
     extraEndAdded = true;
     match.totalEnds += 1;

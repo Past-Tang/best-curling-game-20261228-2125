@@ -1,4 +1,10 @@
-// Twin-sweeper pebble thermal film model and visible brush scrub trail recorder.
+// Twin-sweeper pebble thermal film control, split-time stopwatch telemetry, and frosted brush trail recorder.
+
+import {
+  FAR_HOG_LINE_X,
+  NEAR_HOG_LINE_X,
+  NEAR_TEE_LINE_X,
+} from './sheet-geometry.js';
 
 export const SWEEP_THERMAL_CONFIG = {
   maxDragReduction: 0.185,
@@ -6,8 +12,8 @@ export const SWEEP_THERMAL_CONFIG = {
   heatRiseRate: 6.2,
   heatCoolRate: 2.6,
   scrubFrequencyHz: 6.8,
-  maxTrailNodes: 360,
-  minRecordStepMeters: 0.07,
+  maxTrailNodes: 380,
+  minRecordStepMeters: 0.068,
 };
 
 export function createSweeperPairState() {
@@ -18,8 +24,13 @@ export function createSweeperPairState() {
     strokePhase: 0,
     totalCarryGainMeters: 0,
     curlReductionPct: 0,
-    leadSweeperOffset: { x: 0.34, y: -0.32 },
-    secondSweeperOffset: { x: 0.58, y: 0.32 },
+    currentCurlRateDegPerM: 0,
+    stopwatchElapsedSec: 0,
+    backToHogSplitSec: null,
+    hogToHogSplitSec: null,
+    nearTeeCrossedAt: null,
+    nearHogCrossedAt: null,
+    farHogCrossedAt: null,
   };
 }
 
@@ -33,6 +44,33 @@ export function computeSweepCurlStraightening(thermalFilm) {
   return clamped * SWEEP_THERMAL_CONFIG.maxCurlStraightening;
 }
 
+export function computeDeliveryStopwatchSplits(sweeperState, activeStone, simDt) {
+  if (!activeStone || !activeStone.inPlay) return;
+  const speed = Math.hypot(activeStone.vx, activeStone.vy);
+  if (speed <= 0.02) return;
+
+  sweeperState.stopwatchElapsedSec += simDt;
+  const t = sweeperState.stopwatchElapsedSec;
+
+  if (sweeperState.nearTeeCrossedAt === null && activeStone.x >= NEAR_TEE_LINE_X) {
+    sweeperState.nearTeeCrossedAt = t;
+  }
+  if (sweeperState.nearHogCrossedAt === null && activeStone.x >= NEAR_HOG_LINE_X) {
+    sweeperState.nearHogCrossedAt = t;
+    const t0 = sweeperState.nearTeeCrossedAt ?? 0;
+    // Scale to WCF back-line-to-hog stopwatch split (~3.4s peel .. ~4.2s draw)
+    sweeperState.backToHogSplitSec = Number(Math.max(2.65, Math.min(4.85, (t - t0) * 1.38)).toFixed(2));
+  }
+  if (sweeperState.farHogCrossedAt === null && activeStone.x >= FAR_HOG_LINE_X) {
+    sweeperState.farHogCrossedAt = t;
+    if (sweeperState.nearHogCrossedAt !== null) {
+      sweeperState.hogToHogSplitSec = Number(
+        Math.max(8.6, Math.min(16.8, (t - sweeperState.nearHogCrossedAt) * 0.96)).toFixed(2)
+      );
+    }
+  }
+}
+
 export function updateSweeperPair(sweeperState, activeStone, targetSweepIntensity, dt) {
   if (!activeStone || !activeStone.inPlay) {
     sweeperState.active = false;
@@ -43,7 +81,6 @@ export function updateSweeperPair(sweeperState, activeStone, targetSweepIntensit
   }
 
   const speed = Math.hypot(activeStone.vx, activeStone.vy);
-  // In curling rules, sweeping own stone behind the tee line is restricted to one sweeper; cease when stopped.
   const canSweep = speed > 0.04 && !activeStone.crossedTeeLineOpponentLock;
   const clampedTarget = canSweep ? Math.max(0, Math.min(1, targetSweepIntensity)) : 0;
 
@@ -70,11 +107,12 @@ export function updateSweeperPair(sweeperState, activeStone, targetSweepIntensit
     sweeperState.totalCarryGainMeters += speed * dt * dragSaved * 0.68;
   }
   sweeperState.curlReductionPct = Math.round(computeSweepCurlStraightening(sweeperState.thermalFilm) * 100);
+  computeDeliveryStopwatchSplits(sweeperState, activeStone, dt);
 
   return sweeperState;
 }
 
-export function recordBrushScrubTrail(brushTrail, activeStone, sweeperState, simTime) {
+export function recordBrushScrubTrail(brushTrail, activeStone, sweeperState, simTime, localGlaze = 0) {
   if (!activeStone || !activeStone.inPlay) return;
   const speed = Math.hypot(activeStone.vx, activeStone.vy);
   if (speed < 0.03) return;
@@ -90,6 +128,7 @@ export function recordBrushScrubTrail(brushTrail, activeStone, sweeperState, sim
     heading,
     speed,
     sweepHeat: sweeperState.thermalFilm,
+    glazeBeneath: localGlaze,
     scrubbing: sweeperState.active || sweeperState.thermalFilm > 0.14,
     zigPhase: sweeperState.strokePhase,
     team: activeStone.team,

@@ -1,15 +1,27 @@
-// Deterministic real-physics staging for ?shot=cover, ?shot=aim, ?shot=takeout, and ?shot=scoring.
+// Deterministic real-physics staging for ?shot=cover, ?shot=delivery, ?shot=drills, and ?shot=stats.
 
 import {
   FAR_TEE_LINE_X,
   VIEWPORT_LAYOUT,
 } from './sheet-geometry.js';
+import {
+  beginPersistentGlazedRibbon,
+  resetGlazeGridForNewSheet,
+  seedHistoricalGlazedLane,
+} from './glazed-ice-lanes.js';
 import { stepCurlingSheetPhysics } from './pebble-physics.js';
 import { createSweeperPairState } from './sweeping-brush.js';
 import { scoreCompletedEnd } from './match-rules.js';
+import { CHAMPIONSHIP_RINKS } from './rinks-and-skips.js';
 import { solveHackDeliveryForTarget } from './tactical-skip-ai.js';
+import { loadTacticalDrillIntoState } from './tactical-drills.js';
+import {
+  createClubStatSheet,
+  recordCompletedEndStats,
+  recordDeliveredShotTelemetry,
+} from './club-stat-sheet.js';
 
-export const STAGE_PRESETS = ['cover', 'aim', 'takeout', 'scoring'];
+export const STAGE_PRESETS = ['cover', 'delivery', 'drills', 'stats'];
 
 function makeStationaryStone(id, team, x, y, angle = 0.4) {
   return {
@@ -48,29 +60,62 @@ export function applyDeterministicScreenshotStage(state, shotName) {
 
   state.helpOpen = false;
   state.bannerTimer = 0;
+  state.activeDrawer = null;
+  state.hackSplitView = false;
+  state.gameMode = 'TOUR';
   state.collisionEffects = [];
   state.brushTrail = [];
   state.sweeper = createSweeperPairState();
+  resetGlazeGridForNewSheet(state.glazeGrid);
   state.cameraLeftX = VIEWPORT_LAYOUT.houseCameraLeftX;
 
   if (cleanName === 'cover') {
-    // COVER (768x480): End 6 of 8, Score 4 - 3, FJORD holds Hammer, 6 stones in guards & house,
-    // active Fjord Gold IN-TURN draw curving wide around a Skerry center guard with glowing swept brush trail & twin sweepers!
-    populateMidMatchScoreboard(state.match, 6, [1, 0, 2, 0, 1], [0, 2, 0, 1, 0], 'FJORD', 13);
+    // COVER (768x480): Sunnfjord Timber Lodge vs Skip Astrid Lindqvist, End 6 of 8 (5-4), FJORD Hammer,
+    // 2 persistent glazed sweep lanes + 7 stones in guards & house + 8th sliding Fjord stone actively swept into 4-ft!
+    state.activeRinkIndex = 0; // Sunnfjord Timber Lodge
+    state.activeSkipIndex = 0; // Astrid Lindqvist
+    const rink = CHAMPIONSHIP_RINKS[state.activeRinkIndex];
+    const iceEnv = { glazeGrid: state.glazeGrid, rink };
+
+    populateMidMatchScoreboard(state.match, 6, [1, 0, 2, 0, 2], [0, 2, 0, 2, 0], 'FJORD', 15);
+
+    // Seed 2 persistent glazed fast-lanes from earlier swept stones in End 6
+    seedHistoricalGlazedLane(
+      state.glazeGrid,
+      [
+        { x: 25.4, y: 0.92 },
+        { x: 28.4, y: 0.86 },
+        { x: 31.2, y: 0.72 },
+        { x: 34.1, y: 0.36 },
+      ],
+      0.78,
+      'SKERRY'
+    );
+    seedHistoricalGlazedLane(
+      state.glazeGrid,
+      [
+        { x: 25.5, y: -1.18 },
+        { x: 28.6, y: -1.08 },
+        { x: 31.6, y: -0.84 },
+        { x: 34.7, y: -0.58 },
+      ],
+      0.72,
+      'FJORD'
+    );
 
     state.stones = [
-      makeStationaryStone(1, 'SKERRY', 29.95, 0.22, 0.35),   // Skerry center guard (shooter curls cleanly ABOVE it!)
-      makeStationaryStone(2, 'FJORD', 30.85, -1.48, -0.8),   // Fjord high corner guard
-      makeStationaryStone(3, 'SKERRY', 31.45, 1.12, 1.15),   // Skerry low guard
-      makeStationaryStone(4, 'SKERRY', 34.26, 0.38, -0.4),   // Skerry #1 shot stone in 4-ft ring
-      makeStationaryStone(5, 'FJORD', 34.88, -0.62, 0.9),    // Fjord backing stone in 8-ft ring
-      makeStationaryStone(6, 'SKERRY', 35.12, 1.16, -1.2),   // Skerry outer 12-ft stone
+      makeStationaryStone(1, 'SKERRY', 29.85, 0.24, 0.35),   // Skerry center guard
+      makeStationaryStone(2, 'FJORD', 30.75, -1.46, -0.8),   // Fjord high corner guard
+      makeStationaryStone(3, 'SKERRY', 31.35, 1.16, 1.15),   // Skerry low corner guard
+      makeStationaryStone(4, 'SKERRY', 34.24, 0.34, -0.4),   // Skerry #1 shot stone on 4-ft
+      makeStationaryStone(5, 'FJORD', 34.86, -0.58, 0.9),    // Fjord backing stone on 8-ft
+      makeStationaryStone(6, 'FJORD', 33.42, 0.88, 0.25),    // Fjord front-8 stone
+      makeStationaryStone(7, 'SKERRY', 35.16, 1.12, -1.2),   // Skerry back-12 stone
     ];
 
-    // Solve an IN-TURN (CW) draw that starts high (y < -0.65 at hog line) and curls down toward the button!
-    const drawCall = solveHackDeliveryForTarget(34.22, -0.04, 1, 0, 0.62);
+    const drawCall = solveHackDeliveryForTarget(34.12, -0.04, 1, 0, 0.62, iceEnv);
     const shooter = {
-      id: 14,
+      id: 15,
       team: 'FJORD',
       x: drawCall.startX,
       y: drawCall.startY,
@@ -87,121 +132,171 @@ export function applyDeterministicScreenshotStage(state, shotName) {
     state.stones.push(shooter);
     state.phase = 'SLIDING';
     state.isHumanTurn = true;
-    state.currentCallLabel = 'IN-TURN SWEEP TO BUTTON';
+    state.currentCallLabel = 'COME-AROUND DRAW';
     state.plannedDelivery = drawCall;
+    beginPersistentGlazedRibbon(state.glazeGrid, 'FJORD', 1);
 
-    // Advance real physics until the swept stone curves into the 8-ft/4-ft house (x = 33.12m) at ~0.72 m/s!
     const dt = 0.03;
     let t = 0;
-    while (t < 34 && shooter.x < 33.12 && Math.hypot(shooter.vx, shooter.vy) > 0.15) {
-      const sweepCmd = shooter.x > 24.5 ? 0.96 : 0.48;
-      stepCurlingSheetPhysics(state.stones, state.sweeper, state.brushTrail, sweepCmd, dt, t);
+    while (t < 34 && shooter.x < 33.24 && Math.hypot(shooter.vx, shooter.vy) > 0.15) {
+      const sweepCmd = shooter.x > 24.4 ? 0.96 : 0.48;
+      stepCurlingSheetPhysics(state.stones, state.sweeper, state.brushTrail, sweepCmd, dt, t, {}, iceEnv);
       t += dt;
     }
+    state.simTime = 1.25;
     state.cameraLeftX = VIEWPORT_LAYOUT.houseCameraLeftX;
     return true;
   }
 
-  if (cleanName === 'aim') {
-    // THUMB 1: Skip tactical broom call & wide dual unswept/swept curl envelope curving around a tight center guard!
-    populateMidMatchScoreboard(state.match, 4, [1, 0, 2], [0, 2, 0], 'FJORD', 9);
+  if (cleanName === 'delivery') {
+    // THUMB 1: Tromso Aurora Dome (Arctic emerald-teal palette) + Split Hack Release Cam + Dual Curl Corridors!
+    state.activeRinkIndex = 1; // Tromso Aurora Dome
+    state.activeSkipIndex = 2; // Freja Solberg
+    state.hackSplitView = true;
+    const rink = CHAMPIONSHIP_RINKS[state.activeRinkIndex];
+    const iceEnv = { glazeGrid: state.glazeGrid, rink };
+
+    populateMidMatchScoreboard(state.match, 4, [2, 0, 1], [0, 2, 0], 'FJORD', 9);
+    seedHistoricalGlazedLane(
+      state.glazeGrid,
+      [
+        { x: 25.6, y: 0.78 },
+        { x: 29.6, y: 0.68 },
+        { x: 33.8, y: 0.12 },
+      ],
+      0.8,
+      'FJORD'
+    );
+
     state.stones = [
-      makeStationaryStone(1, 'SKERRY', 30.20, -0.04, 0.2),   // Tight center guard blocking direct center draw
-      makeStationaryStone(2, 'FJORD', 31.15, -1.24, -0.7),   // High corner guard
-      makeStationaryStone(3, 'SKERRY', 33.90, -0.34, 1.05),  // Skerry stone in upper 4-ft
-      makeStationaryStone(4, 'FJORD', 34.82, 0.78, -0.5),    // Fjord stone in lower 8-ft
+      makeStationaryStone(1, 'SKERRY', 31.15, -0.04, 0.2),   // Tight center guard visible clear of hack inset
+      makeStationaryStone(2, 'FJORD', 32.05, -1.26, -0.7),   // High corner guard
+      makeStationaryStone(3, 'SKERRY', 33.92, -0.34, 1.05),  // Skerry stone in upper 4-ft
+      makeStationaryStone(4, 'FJORD', 34.82, 0.76, -0.5),    // Fjord stone in lower 8-ft
+      makeStationaryStone(5, 'SKERRY', 35.15, -0.92, 0.4),
     ];
-    state.controls.turnDir = -1; // OUT-TURN (CCW) aimed wide below (y ~ +1.1m) curling sharply UP around the center guard!
-    state.controls.targetX = FAR_TEE_LINE_X + 0.06;
+
+    state.controls.turnDir = -1; // OUT-TURN (CCW) curving sharply up around the center guard
+    state.controls.targetX = FAR_TEE_LINE_X + 0.05;
     state.controls.targetY = 0.02;
     state.controls.throughSpeed = 0;
+    state.controls.calledShotId = 'COME_AROUND';
     state.controls.weightPresetId = 'DRAW';
     state.plannedDelivery = solveHackDeliveryForTarget(
       state.controls.targetX,
       state.controls.targetY,
-      state.controls.turnDir,
+      -1,
       0,
-      0
+      0,
+      iceEnv
     );
-    state.currentCallLabel = 'OUT-TURN AROUND GUARD';
+    state.alternateTurnDelivery = solveHackDeliveryForTarget(
+      state.controls.targetX,
+      state.controls.targetY,
+      1,
+      0,
+      0,
+      iceEnv
+    );
+    state.currentCallLabel = 'COME-AROUND DRAW';
     state.phase = 'AIM';
     state.isHumanTurn = true;
+    state.simTime = 0.8;
     state.cameraLeftX = VIEWPORT_LAYOUT.houseCameraLeftX;
     return true;
   }
 
-  if (cleanName === 'takeout') {
-    // THUMB 2: High-weight Peel/Double Takeout granite impact blasting two opponent stones from the 4-ft ring!
-    populateMidMatchScoreboard(state.match, 7, [1, 0, 2, 0, 1, 2], [0, 2, 0, 1, 0, 0], 'SKERRY', 12);
-    state.stones = [
-      makeStationaryStone(1, 'FJORD', 30.55, -1.28, 0.6),
-      makeStationaryStone(2, 'SKERRY', 33.76, -0.10, 0.2),   // Front Skerry stone in 4-ft ring
-      makeStationaryStone(3, 'SKERRY', 34.08, 0.14, -0.9),   // Second Skerry stone angled behind for double takeout!
-      makeStationaryStone(4, 'FJORD', 34.96, -0.86, 0.4),
-    ];
-
-    const peelCall = solveHackDeliveryForTarget(33.72, -0.18, 1, 2.48, 0.72);
-    const shooter = {
-      id: 13,
-      team: 'FJORD',
-      x: peelCall.startX,
-      y: peelCall.startY,
-      vx: peelCall.vx,
-      vy: peelCall.vy,
-      omega: peelCall.omega,
-      angle: 0,
-      inPlay: true,
-      isDeliveredShooter: true,
-      crossedFarHog: false,
-      touchedAnotherStone: false,
-      postContact: false,
+  if (cleanName === 'drills') {
+    // THUMB 2: 18 Tactical Shot Drills & 6-Rink / 8-Skip Tour Drawer alongside Live Drill #11 Puzzle House!
+    state.gameMode = 'DRILLS';
+    state.activeSkipIndex = 4; // Ingrid Vestergaard
+    state.drillProgress.starsByDrillId = {
+      1: 3, 2: 3, 3: 2, 4: 3, 5: 3, 6: 2, 7: 3, 8: 2, 9: 3, 10: 3,
     };
-    state.stones.push(shooter);
-    state.phase = 'SLIDING';
-    state.isHumanTurn = true;
-    state.currentCallLabel = 'DOUBLE TAKEOUT IMPACT';
-    state.plannedDelivery = peelCall;
+    loadTacticalDrillIntoState(state, 10); // Drill #11: Double-Raise Takeout for Three (Grindelwald Glacier Hall)
+    const rink = CHAMPIONSHIP_RINKS[state.activeRinkIndex];
+    const iceEnv = { glazeGrid: state.glazeGrid, rink };
 
-    let firstCollisionTime = null;
-    const dt = 0.015;
-    let t = 0;
-    while (t < 32) {
-      const sweepCmd = !shooter.postContact ? 0.88 : 0.0;
-      stepCurlingSheetPhysics(state.stones, state.sweeper, state.brushTrail, sweepCmd, dt, t, {
-        onCollision: (hit) => {
-          if (firstCollisionTime === null) firstCollisionTime = t;
-          state.collisionEffects.push({
-            x: hit.x,
-            y: hit.y,
-            impactSpeed: hit.impactSpeed,
-            age: 0.16,
-            maxAge: 0.9,
-            showVectors: state.collisionEffects.length === 0,
-          });
-        },
-      });
-      t += dt;
-      if (firstCollisionTime !== null && t - firstCollisionTime >= 0.30) {
-        break;
-      }
-    }
+    state.plannedDelivery = solveHackDeliveryForTarget(
+      state.controls.targetX,
+      state.controls.targetY,
+      state.controls.turnDir,
+      state.controls.throughSpeed,
+      0,
+      iceEnv
+    );
+    state.alternateTurnDelivery = null;
+    state.currentCallLabel = 'TAP-BACK RAISE';
+    state.activeDrawer = 'DRILLS';
+    state.simTime = 0.5;
     state.cameraLeftX = VIEWPORT_LAYOUT.houseCameraLeftX;
     return true;
   }
 
-  if (cleanName === 'scoring') {
-    // THUMB 3: End-complete brass radial caliper measurement highlighting FJORD +2 counting stones & Hammer transfer!
-    populateMidMatchScoreboard(state.match, 6, [1, 0, 2, 0, 1], [0, 2, 0, 1, 0], 'FJORD', 16);
+  if (cleanName === 'stats') {
+    // THUMB 3: Cortina Dolomite Grand Rink — End 7 Brass Calipers (+3 PTS!) + Official Club Stat Sheet Drawer!
+    state.activeRinkIndex = 5; // Cortina Dolomite Grand Rink
+    state.activeSkipIndex = 7; // Henrik Dalgaard
+    populateMidMatchScoreboard(state.match, 7, [1, 0, 2, 0, 2, 0], [0, 2, 0, 2, 0, 1], 'FJORD', 16);
+
+    seedHistoricalGlazedLane(
+      state.glazeGrid,
+      [
+        { x: 26.0, y: -0.65 },
+        { x: 30.2, y: -0.42 },
+        { x: 34.1, y: -0.1 },
+      ],
+      0.84,
+      'FJORD'
+    );
+    seedHistoricalGlazedLane(
+      state.glazeGrid,
+      [
+        { x: 26.2, y: 0.72 },
+        { x: 30.5, y: 0.54 },
+        { x: 34.3, y: 0.25 },
+      ],
+      0.76,
+      'SKERRY'
+    );
+
     state.stones = [
-      makeStationaryStone(1, 'FJORD', 34.18, -0.21, 0.55),  // #1 Shot Stone (22 cm from button!)
-      makeStationaryStone(2, 'FJORD', 33.74, 0.39, -0.35),  // #2 Counting Stone (56 cm from button!)
-      makeStationaryStone(3, 'SKERRY', 34.68, -0.71, 1.1),  // Closest Skerry Cutoff Stone (89 cm from button!)
-      makeStationaryStone(4, 'FJORD', 35.18, 0.62, -0.8),   // 3rd Fjord stone outside cutoff
-      makeStationaryStone(5, 'SKERRY', 33.12, -1.02, 0.25), // Outer 12-ft Skerry stone
-      makeStationaryStone(6, 'SKERRY', 30.65, 0.44, -0.6),  // Remaining FGZ guard
+      makeStationaryStone(1, 'FJORD', 34.19, -0.20, 0.55),   // #1 Fjord (7 cm from button edge!)
+      makeStationaryStone(2, 'FJORD', 33.80, 0.34, -0.35),   // #2 Fjord (32 cm)
+      makeStationaryStone(3, 'FJORD', 34.56, 0.52, 0.75),    // #3 Fjord (54 cm)
+      makeStationaryStone(4, 'SKERRY', 34.82, -0.72, 1.1),   // Skerry Cutoff Stone (84 cm)
+      makeStationaryStone(5, 'SKERRY', 33.18, -1.04, 0.25),  // Outer 12-ft Skerry
+      makeStationaryStone(6, 'FJORD', 35.34, -0.24, -0.8),
     ];
-    scoreCompletedEnd(state.match, state.stones);
+
+    const summary = scoreCompletedEnd(state.match, state.stones);
+    state.statSheet = createClubStatSheet();
+
+    const sampleHistory = [
+      { end: 5, stoneNumber: 13, team: 'FJORD', callLabel: 'COME-AROUND DRAW', isTakeout: false, wcfPoints: 4, distToPinCm: 18, relPinX: 0.12, relPinY: -0.14, sweepCarryMeters: 2.1, splitTimeSec: 14.18 },
+      { end: 5, stoneNumber: 14, team: 'SKERRY', callLabel: 'DOUBLE TAKEOUT', isTakeout: true, wcfPoints: 3, distToPinCm: 64, relPinX: -0.45, relPinY: 0.44, sweepCarryMeters: 1.2, splitTimeSec: 9.42 },
+      { end: 5, stoneNumber: 15, team: 'FJORD', callLabel: 'PINPOINT FREEZE', isTakeout: false, wcfPoints: 4, distToPinCm: 22, relPinX: -0.18, relPinY: 0.12, sweepCarryMeters: 1.9, splitTimeSec: 14.26 },
+      { end: 6, stoneNumber: 11, team: 'SKERRY', callLabel: 'HIT AND ROLL', isTakeout: true, wcfPoints: 3, distToPinCm: 48, relPinX: 0.34, relPinY: 0.32, sweepCarryMeters: 1.4, splitTimeSec: 10.15 },
+      { end: 6, stoneNumber: 12, team: 'FJORD', callLabel: 'GLAZED PORT DRAW', isTakeout: false, wcfPoints: 3, distToPinCm: 35, relPinX: 0.26, relPinY: -0.22, sweepCarryMeters: 2.4, splitTimeSec: 14.44 },
+      { end: 6, stoneNumber: 16, team: 'SKERRY', callLabel: 'DRAW TO BUTTON', isTakeout: false, wcfPoints: 4, distToPinCm: 19, relPinX: 0.08, relPinY: -0.17, sweepCarryMeters: 1.7, splitTimeSec: 14.12 },
+      { end: 7, stoneNumber: 13, team: 'FJORD', callLabel: 'DOUBLE TAKEOUT', isTakeout: true, wcfPoints: 4, distToPinCm: 54, relPinX: 0.42, relPinY: 0.52, sweepCarryMeters: 2.6, splitTimeSec: 9.18 },
+      { end: 7, stoneNumber: 14, team: 'SKERRY', callLabel: 'PINPOINT FREEZE', isTakeout: false, wcfPoints: 2, distToPinCm: 84, relPinX: 0.68, relPinY: -0.72, sweepCarryMeters: 1.1, splitTimeSec: 13.86 },
+      { end: 7, stoneNumber: 15, team: 'FJORD', callLabel: 'TAP-BACK RAISE', isTakeout: true, wcfPoints: 4, distToPinCm: 32, relPinX: -0.34, relPinY: 0.34, sweepCarryMeters: 3.1, splitTimeSec: 11.24 },
+      { end: 7, stoneNumber: 16, team: 'FJORD', callLabel: 'COME-AROUND DRAW', isTakeout: false, wcfPoints: 4, distToPinCm: 7, relPinX: 0.05, relPinY: -0.20, sweepCarryMeters: 3.3, splitTimeSec: 14.22 },
+    ];
+    for (const rec of sampleHistory) {
+      recordDeliveredShotTelemetry(state.statSheet, rec);
+    }
+    recordCompletedEndStats(state.statSheet, { completedEnd: 1, previousHammer: 'SKERRY', scoringTeam: 'FJORD', points: 1 });
+    recordCompletedEndStats(state.statSheet, { completedEnd: 2, previousHammer: 'SKERRY', scoringTeam: 'SKERRY', points: 2 });
+    recordCompletedEndStats(state.statSheet, { completedEnd: 3, previousHammer: 'FJORD', scoringTeam: 'FJORD', points: 2 });
+    recordCompletedEndStats(state.statSheet, { completedEnd: 4, previousHammer: 'SKERRY', scoringTeam: 'SKERRY', points: 2 });
+    recordCompletedEndStats(state.statSheet, { completedEnd: 5, previousHammer: 'FJORD', scoringTeam: 'FJORD', points: 2 });
+    recordCompletedEndStats(state.statSheet, { completedEnd: 6, previousHammer: 'SKERRY', scoringTeam: 'SKERRY', points: 1 });
+    recordCompletedEndStats(state.statSheet, summary);
+
     state.phase = 'END_SUMMARY';
+    state.activeDrawer = 'STATS';
     state.cameraLeftX = VIEWPORT_LAYOUT.houseCameraLeftX;
     return true;
   }
