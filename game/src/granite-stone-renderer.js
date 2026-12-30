@@ -5,11 +5,11 @@ import {
   STONE_RADIUS,
   TEE_CENTER,
   VIEWPORT_LAYOUT,
+  roundRectPath,
   worldToScreen,
 } from './sheet-geometry.js';
 import { TEAMS } from './match-rules.js';
 import { TACTICAL_SHOT_DRILLS } from './tactical-drills.js';
-import { roundRectPath } from './rink-ice-renderer.js';
 
 export function renderAilsaGraniteStone(ctx, stone, highlightInfo, cameraLeftX) {
   if (!stone.inPlay) return;

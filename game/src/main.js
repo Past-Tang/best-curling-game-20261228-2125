@@ -49,25 +49,6 @@ import {
   scoreSingleCurlingShotWcf,
 } from './club-stat-sheet.js';
 import {
-  renderChampionshipRinkBoards,
-  renderFrostedBrushTrailAndSweepers,
-  renderPebbledIceAndGlazedLanes,
-  renderSkipBroomAndDualCurlCorridors,
-} from './rink-ice-renderer.js';
-import {
-  renderAilsaGraniteStone,
-  renderBrassEndMeasureCalipers,
-  renderDrillMedalTargetRings,
-  renderGraniteImpactShockwaves,
-} from './granite-stone-renderer.js';
-import {
-  renderClubStatSheetDrawer,
-  renderClubhouseScoreboardHeader,
-  renderHelpRulesOverlay,
-  renderStopwatchAndControlsDeck,
-  renderTourAndDrillsDrawer,
-} from './clubhouse-hud-renderer.js';
-import {
   createGraniteSoundscape,
   modulateStoneIceRoar,
   playEndScoringChime,
@@ -84,6 +65,25 @@ import {
   createAimAndControlsState,
   setManualSweepingIntensity,
 } from './controls-hud.js';
+import {
+  renderAilsaGraniteStone,
+  renderBrassEndMeasureCalipers,
+  renderDrillMedalTargetRings,
+  renderGraniteImpactShockwaves,
+} from './granite-stone-renderer.js';
+import {
+  renderClubStatSheetDrawer,
+  renderClubhouseScoreboardHeader,
+  renderHelpRulesOverlay,
+  renderStopwatchAndControlsDeck,
+  renderTourAndDrillsDrawer,
+} from './clubhouse-hud-renderer.js';
+import {
+  renderChampionshipRinkBoards,
+  renderFrostedBrushTrailAndSweepers,
+  renderPebbledIceAndGlazedLanes,
+  renderSkipBroomAndDualCurlCorridors,
+} from './rink-ice-renderer.js';
 import { applyDeterministicScreenshotStage } from './shot-staging.js';
 
 const canvas = document.getElementById('curling-rink-canvas');

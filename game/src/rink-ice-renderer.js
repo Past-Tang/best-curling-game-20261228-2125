@@ -14,6 +14,7 @@ import {
   TEE_CENTER,
   VIEWPORT_LAYOUT,
   getVisibleWorldSpanMeters,
+  roundRectPath,
   worldToScreen,
 } from './sheet-geometry.js';
 import { computeSheetGlazeCoveragePct } from './glazed-ice-lanes.js';
@@ -57,17 +58,6 @@ function getRinkPebblePattern(ctx, rink) {
     cachedPebbleTiles.set(rink.id, tile);
   }
   return ctx.createPattern(cachedPebbleTiles.get(rink.id), 'repeat');
-}
-
-export function roundRectPath(ctx, x, y, w, h, r) {
-  const rad = Math.min(r, w * 0.5, h * 0.5);
-  ctx.beginPath();
-  ctx.moveTo(x + rad, y);
-  ctx.arcTo(x + w, y, x + w, y + h, rad);
-  ctx.arcTo(x + w, y + h, x, y + h, rad);
-  ctx.arcTo(x, y + h, x, y, rad);
-  ctx.arcTo(x, y, x + w, y, rad);
-  ctx.closePath();
 }
 
 export function renderChampionshipRinkBoards(ctx, state, rink) {

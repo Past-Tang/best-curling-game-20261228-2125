@@ -1,6 +1,6 @@
 // Clubhouse 8-end baseball scoreboard, split-time stopwatch HUD, 6-Rink/8-Skip/18-Drill drawer, and Club Stat Sheet.
 
-import { VIEWPORT_LAYOUT } from './sheet-geometry.js';
+import { VIEWPORT_LAYOUT, roundRectPath } from './sheet-geometry.js';
 import { computeSheetGlazeCoveragePct } from './glazed-ice-lanes.js';
 import {
   TEAMS,
@@ -14,7 +14,6 @@ import {
   computeDrawToButtonMeanCm,
   computeHammerAndStealEfficiency,
 } from './club-stat-sheet.js';
-import { roundRectPath } from './rink-ice-renderer.js';
 import { HUD_HIT_BOXES } from './controls-hud.js';
 
 function drawHammerIcon(ctx, cx, cy, scale = 1, color = '#facc15') {
