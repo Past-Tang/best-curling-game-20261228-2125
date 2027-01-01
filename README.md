@@ -4,7 +4,7 @@
 [![rank](https://make.fun/badge/best-curling-game-20261228-2125/Past-Tang/best-curling-game-20261228-2125/rank.svg)](https://make.fun/bounty/best-curling-game-20261228-2125/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-curling-game-20261228-2125)
 [![reward](https://make.fun/badge/best-curling-game-20261228-2125/Past-Tang/best-curling-game-20261228-2125/reward.svg)](https://make.fun/bounty/best-curling-game-20261228-2125?utm_source=github&utm_medium=readme&utm_campaign=best-curling-game-20261228-2125)
 
-An original offline browser curling game built for the [make.fun `best-curling-game-20261228-2125` bounty](https://make.fun/c/best-curling-game-20261228-2125?ref=e6t2yqk1), featuring **persistent thermal glazed sweep lanes** (swept tracks stay faster and straighter all end for both teams), **6 Nordic & Alpine championship rinks**, **8 named AI Club Skips**, **12 called shots**, **18 tactical last-stone drills** with 3-star precision medals, a live **split-time stopwatch**, and a **WCF 0–4 Club Stat Sheet**.
+An original offline browser curling game built for the [make.fun `best-curling-game-20261228-2125` bounty](https://make.fun/c/best-curling-game-20261228-2125?ref=e6t2yqk1), set inside a **handcrafted Nordic Timber Curling Hall** with a **hanging cumulative club end-board**, **persistent thermal glazed sweep lanes** (swept tracks stay faster and straighter all end for both teams), **asymmetric planted sweepers**, a **multi-stone rollout Skip AI**, **18 tactical last-stone drills** (including live Five-Rock Free Guard Zone tick enforcement), and a **pivoting brass biter caliper**.
 
 ## Play Locally
 
@@ -30,14 +30,18 @@ mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
 ## Module Architecture (`game/src/`)
 
-- `sheet-geometry.js` — World Curling 45.7m sheet coordinates, 12/8/4-ft house rings, hog/tee/back lines, and 1:1 isotropic viewport projection.
-- `glazed-ice-lanes.js` — Persistent 2D thermal swept-ice pebble wear grid (`160x32`) shared by both teams across each end.
-- `pebble-physics.js` — Speed-dependent pebble friction, glazed-lane modulation, asymmetric curl torque, hog-line release check, and 19.1 kg Ailsa granite collisions (`e = 0.93`).
-- `sweeping-brush.js` — Twin-sweeper thermal film dynamics, back-to-hog / hog-to-hog split-time stopwatch, and frosted broom-scrub trail recorder.
-- `match-rules.js` — 8-end scoring, Five-Rock Free Guard Zone restoration, and blank-end / scoring Hammer transfer.
-- `rinks-and-skips.js` — 6 Nordic & Alpine venues with distinct ice speed/curl/glaze physics and 8 named AI Skips.
-- `tactical-skip-ai.js` — 12 called shots, glaze-aware shooting-method hack solver (`solveHackDeliveryForTarget`), and Skip AI shot tree.
-- `tactical-drills.js` — 18 playable tactical shot drills and famous last-stone puzzles with 3-star precision scoring.
-- `club-stat-sheet.js` — Live WCF 0–4 curler shooting percentage, draw-to-button `cm`, scatter telemetry, and Hammer/Steal efficiency.
-- `rink-ice-renderer.js`, `granite-stone-renderer.js`, `clubhouse-hud-renderer.js` — Modular Canvas 2D arena, granite, caliper, drawer, and stopwatch HUD renderers.
-- `granite-audio.js`, `controls-hud.js`, `shot-staging.js`, `main.js` — Procedural WebAudio acoustics, unified mouse + keyboard controls, deterministic stages, and 60 Hz game loop.
+- `main.js` — Fixed-step 60 Hz match loop (`createMatchSession`, `stepMatchFrame`, `startCurlingGame`) and mode orchestration.
+- `stone-physics.js` — Speed-dependent pebbled-ice friction, curl lateral acceleration, energy-conserving tangential spinning Ailsa granite collisions (`e = 0.93`), and boundary enforcement.
+- `sweep-ice.js` — Persistent `160x32` swept-ice thermal glaze grid, continuous segment stamping, and twin-sweeper film dynamics.
+- `end-rules.js` — Official World Curling Five-Rock Free Guard Zone restoration, Euclidean biter house measurement, and blank/scoring Hammer transfer.
+- `delivery.js` — Exact `1/60 s` shooting-method hack release solver (`solveHackReleasePlan`) and swept vs unswept curl branch comparator.
+- `skip-ai.js` — Multi-stone deterministic rollout Skip AI with Five-Rock legality and best opponent reply lookahead across 12 called shots.
+- `rink-renderer.js` — Nordic Timber Curling Hall rafters, sub-ice painted house rings, wet-ice swept glaze wake, asymmetric planted sweepers, and split `45.72 m` hack-to-house view.
+- `club-scoreboard.js` — Hanging dark-green & cream cumulative club end-board (`1..12 + BLK`), physical wooden Hammer peg, wool pennants, and pine skip bench rail.
+- `rink-audio.js` — Procedural offline WebAudio acoustics for multi-modal granite clacks, pebbled-ice glide rumble, and broom brush strokes.
+- `shot-controls.js` — Mouse and keyboard rink controls with synchronous aim latching, quick-tap broom guard, weight charging, and manual sweep scrubbing.
+- `stone-art.js` — Sculpted Ailsa granite stones with broad pale-grey striking bands, gooseneck handles, collision frost/spark vectors, Skip in house, and pivoting brass biter caliper.
+- `tactical-drills.js` — 18 playable tactical curling drills and last-stone puzzles with 3-star precision grading.
+- `club-stats.js` — Live WCF 0–4 curler shooting percentage, draw-to-button `cm`, and Hammer/Steal telemetry.
+- `capture-replays.js` — Deterministic fixed-step real-physics replay staging and double-takeout rest verification.
+- `sheet-geometry.js` — World Curling sheet dimensions, 1:1 isotropic viewport projection, 6 Nordic halls, and 8 AI club skips.

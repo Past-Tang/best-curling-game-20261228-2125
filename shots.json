@@ -1,6 +1,6 @@
 [
-  { "name": "1-championship-house-sweep.jpg", "query": "?shot=cover" },
-  { "name": "2-hack-delivery-curl-lanes.jpg", "query": "?shot=delivery" },
-  { "name": "3-tactical-drills-tour.jpg", "query": "?shot=drills" },
-  { "name": "4-caliper-club-statsheet.jpg", "query": "?shot=stats" }
+  { "name": "1-cover-swept-draw.jpg", "query": "?shot=cover" },
+  { "name": "2-double-takeout.jpg", "query": "?shot=takeout" },
+  { "name": "3-hack-guard-freeze.jpg", "query": "?shot=freeze" },
+  { "name": "4-measure-and-hammer.jpg", "query": "?shot=measure" }
 ]
